@@ -1,0 +1,24 @@
+# Example terraform.tfvars file
+# Copy this file to terraform.tfvars and fill in your values
+
+resource_group_name = "rg-batch-chargeback"
+location            = "eastus"
+environment         = "dev"
+
+# APIM Configuration (optional - for integration)
+apim_name           = ""  # Your existing APIM name
+apim_resource_group = ""  # Resource group containing APIM
+
+# APIM Batch API endpoint (required)
+apim_batch_api_endpoint = "https://your-apim.azure-api.net/batch"
+
+# APIM subscription key - stored in Key Vault, referenced by Function App via Key Vault reference
+apim_subscription_key = "your-apim-subscription-key"
+
+# Log retention
+log_retention_days = 30
+
+# Existing Log Analytics Workspace (optional)
+# If specified, the module will use this existing workspace instead of creating a new one
+# existing_log_analytics_workspace_name           = "your-existing-law"
+# existing_log_analytics_workspace_resource_group = "your-existing-rg"

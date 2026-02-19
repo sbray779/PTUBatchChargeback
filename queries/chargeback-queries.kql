@@ -1,0 +1,119 @@
+-- KQL Queries for Batch Chargeback Analysis
+-- Use these queries in Log Analytics to analyze token usage
+
+-- =====================================================
+-- Token Usage by Subscription (Chargeback Report)
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(30d)
+| summarize 
+    TotalPromptTokens = sum(PromptTokens_d),
+    TotalCompletionTokens = sum(CompletionTokens_d),
+    TotalTokens = sum(TotalTokens_d),
+    BatchCount = dcount(BatchId_s),
+    RequestCount = sum(RequestCount_d)
+  by SubscriptionId_s
+| extend CostEstimate = TotalTokens * 0.00001 // Adjust rate as needed
+| order by TotalTokens desc
+
+-- =====================================================
+-- Daily Token Consumption Trend
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(30d)
+| summarize 
+    DailyTokens = sum(TotalTokens_d),
+    DailyBatches = dcount(BatchId_s)
+  by bin(TimeGenerated, 1d), SubscriptionId_s
+| render timechart
+
+-- =====================================================
+-- Token Usage by Model
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(30d)
+| summarize 
+    TotalTokens = sum(TotalTokens_d),
+    AvgTokensPerBatch = avg(TotalTokens_d),
+    BatchCount = count()
+  by ModelName_s
+| order by TotalTokens desc
+
+-- =====================================================
+-- Top 10 Batches by Token Usage
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(7d)
+| project TimeGenerated, BatchId_s, SubscriptionId_s, ProductId_s, TotalTokens_d, ModelName_s
+| order by TotalTokens_d desc
+| take 10
+
+-- =====================================================
+-- Hourly Usage Pattern
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(7d)
+| extend Hour = hourofday(TimeGenerated)
+| summarize 
+    AvgTokens = avg(TotalTokens_d),
+    BatchCount = count()
+  by Hour
+| order by Hour asc
+| render columnchart
+
+-- =====================================================
+-- Product/Subscription Tier Analysis
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(30d)
+| summarize 
+    TotalTokens = sum(TotalTokens_d),
+    UniqueSubscriptions = dcount(SubscriptionId_s),
+    AvgTokensPerSubscription = avg(TotalTokens_d)
+  by ProductId_s
+| order by TotalTokens desc
+
+-- =====================================================
+-- Anomaly Detection - Unusual Usage Spikes
+-- =====================================================
+let baselineAvg = toscalar(
+    BatchTokenUsage_CL
+    | where TimeGenerated > ago(30d) and TimeGenerated < ago(1d)
+    | summarize avg(TotalTokens_d)
+);
+let baselineStdDev = toscalar(
+    BatchTokenUsage_CL
+    | where TimeGenerated > ago(30d) and TimeGenerated < ago(1d)
+    | summarize stdev(TotalTokens_d)
+);
+BatchTokenUsage_CL
+| where TimeGenerated > ago(1d)
+| where TotalTokens_d > baselineAvg + (3 * baselineStdDev)
+| project TimeGenerated, BatchId_s, SubscriptionId_s, TotalTokens_d, Baseline = baselineAvg, StdDev = baselineStdDev
+| order by TotalTokens_d desc
+
+-- =====================================================
+-- Monthly Chargeback Summary
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(90d)
+| extend Month = startofmonth(TimeGenerated)
+| summarize 
+    TotalPromptTokens = sum(PromptTokens_d),
+    TotalCompletionTokens = sum(CompletionTokens_d),
+    TotalTokens = sum(TotalTokens_d),
+    BatchCount = dcount(BatchId_s)
+  by Month, SubscriptionId_s, ProductId_s
+| order by Month desc, TotalTokens desc
+
+-- =====================================================
+-- Real-time Monitoring - Last Hour
+-- =====================================================
+BatchTokenUsage_CL
+| where TimeGenerated > ago(1h)
+| summarize 
+    TokensLastHour = sum(TotalTokens_d),
+    BatchesLastHour = count(),
+    UniqueSubscriptions = dcount(SubscriptionId_s)
+| extend AlertThreshold = 1000000 // Set your threshold
+| extend IsAlert = TokensLastHour > AlertThreshold

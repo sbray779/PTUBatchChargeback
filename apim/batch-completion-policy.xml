@@ -1,0 +1,85 @@
+<!--
+    APIM Policy Fragment: Batch Completion Event Emission
+    
+    This policy fragment should be applied to the batch status check operation
+    or as an outbound policy on the batch completion endpoint.
+    
+    It emits an event to Event Hub when a batch job completes successfully.
+    
+    Prerequisites:
+    1. Create a Named Value in APIM: "eventhub-connection-string" with the Event Hub send connection string
+    2. Apply this policy to the appropriate operation (e.g., GET /batches/{batchId})
+    
+    Usage:
+    - Add this as a policy fragment or inline in your batch API operation
+    - The policy checks if the batch status is "completed" and emits an event
+-->
+<policies>
+    <inbound>
+        <base />
+        <!-- Store the original request for context -->
+        <set-variable name="batchId" value="@(context.Request.MatchedParameters["batch-id"])" />
+        <set-variable name="subscriptionId" value="@(context.Subscription.Id)" />
+        <set-variable name="productId" value="@(context.Product.Id)" />
+    </inbound>
+    <backend>
+        <base />
+    </backend>
+    <outbound>
+        <base />
+        <!-- Check if this is a batch status response with completed status -->
+        <choose>
+            <when condition="@(context.Response.StatusCode == 200)">
+                <set-variable name="responseBody" value="@(context.Response.Body.As<JObject>(preserveContent: true))" />
+                <choose>
+                    <!-- Only emit event when batch status is "completed" -->
+                    <when condition="@(((JObject)context.Variables["responseBody"])["status"]?.ToString() == "completed")">
+                        <!-- Construct the event payload -->
+                        <set-variable name="eventPayload" value="@{
+                            var payload = new JObject();
+                            payload["batchId"] = (string)context.Variables["batchId"];
+                            payload["subscriptionId"] = (string)context.Variables["subscriptionId"];
+                            payload["productId"] = (string)context.Variables["productId"];
+                            payload["status"] = "completed";
+                            payload["timestamp"] = DateTime.UtcNow.ToString("o");
+                            payload["outputFileId"] = ((JObject)context.Variables["responseBody"])["output_file_id"]?.ToString();
+                            return payload.ToString();
+                        }" />
+                        
+                        <!-- Send event to Event Hub -->
+                        <send-one-way-request mode="new">
+                            <set-url>@{
+                                // Event Hub REST API endpoint
+                                // Format: https://{namespace}.servicebus.windows.net/{eventhub}/messages
+                                return "https://evhns-batch-chargeback-{environment}.servicebus.windows.net/batch-completion-events/messages";
+                            }</set-url>
+                            <set-method>POST</set-method>
+                            <set-header name="Content-Type" exists-action="override">
+                                <value>application/json</value>
+                            </set-header>
+                            <set-header name="Authorization" exists-action="override">
+                                <value>@{
+                                    // Generate SAS token for Event Hub
+                                    // In production, use a managed identity or Key Vault reference
+                                    string connectionString = "{{eventhub-send-connection-string}}";
+                                    // Parse connection string and generate SAS token
+                                    // This is a simplified example - implement proper SAS generation
+                                    return connectionString;
+                                }</value>
+                            </set-header>
+                            <set-body>@((string)context.Variables["eventPayload"])</set-body>
+                        </send-one-way-request>
+                        
+                        <!-- Log the event emission -->
+                        <trace source="batch-completion-policy" severity="information">
+                            <message>@($"Emitted batch completion event for batch: {context.Variables["batchId"]}")</message>
+                        </trace>
+                    </when>
+                </choose>
+            </when>
+        </choose>
+    </outbound>
+    <on-error>
+        <base />
+    </on-error>
+</policies>
